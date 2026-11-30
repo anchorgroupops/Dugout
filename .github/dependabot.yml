@@ -27,7 +27,8 @@ updates:
     schedule:
       interval: "weekly"
     ignore:
-      # Pillow 13 requires Python >=3.11; Dockerfile.scraper's playwright jammy image is 3.10.
+      # Pillow majors need a Python check (13.x requires >=3.11). CI is 3.11
+      # and Dockerfile.scraper is the playwright noble image (Python 3.12).
       - dependency-name: "Pillow"
         update-types: ["version-update:semver-major"]
     groups:
