@@ -4,8 +4,19 @@ omit =
     tests/*
     */site-packages/*
     /tmp/*
-    # Playwright / browser automation — needs live session
-    tools/gc_*.py
+    # Live GameChanger browsers and captures. The CSV ingest, the ingest
+    # pipeline, the schedule parser, and the stream parser stay measured.
+    tools/gc_api_capture.py
+    tools/gc_app_auto.py
+    tools/gc_broad_capture.py
+    tools/gc_csv_auto.py
+    tools/gc_full_scraper.py
+    tools/gc_har_capture.py
+    tools/gc_live_worker.py
+    tools/gc_pbp_scraper.py
+    tools/gc_player_scraper.py
+    tools/gc_scraper.py
+    tools/gc_web_mobile_scraper.py
     tools/scrape_*.py
     tools/parse_plays*.py
     tools/*_scraper*.py

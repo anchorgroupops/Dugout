@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Users, Activity, RefreshCw, ListOrdered, Calendar, Trophy, Dumbbell, Volume2, Target, AlertTriangle, MoreHorizontal, Download, Globe, GlobeLock, Clock, Radio, Mic, ClipboardList, Lock } from 'lucide-react';
 import { formatDateTime } from './utils/formatDate';
-import { assessFreshness, fromServiceWorkerCache, teamDataOrigin } from './utils/dataFreshness';
+import { assessFreshness, fromServiceWorkerCache } from './utils/dataFreshness';
+import { hydrateTeam } from './utils/hydrateTeam';
+import { dashboardBanners, freshnessStatus, heroStatusLine } from './utils/dashboardState';
 import { usePWAInstall } from './utils/usePWAInstall';
 import { useOnlineStatus } from './utils/useOnlineStatus';
 import Roster from './components/Roster';
@@ -139,28 +141,17 @@ function App() {
       // cache, then degrade-but-still-render. If we genuinely have
       // nothing, pass `team: null` through and let downstream tabs
       // show their own empty states.
-      let team = await readJson(teamRes);
-      let teamFromStatic = false;
-      let teamFromLocal = false;
-      if (!team || (typeof team === 'object' && !team.roster)) {
-        try {
-          const staticRes = await fetch('/data/sharks/team.json', { cache: 'no-store' });
-          if (staticRes.ok) {
-            team = await staticRes.json();
-            teamFromStatic = true;
-          }
-        } catch { /* fall through to localStorage */ }
-        if (!team) {
-          try {
-            const raw = window.localStorage.getItem('sharks_data_cache');
-            const parsed = raw ? JSON.parse(raw) : null;
-            if (parsed?.team) {
-              team = parsed.team;
-              teamFromLocal = true;
-            }
-          } catch { /* nothing — render empty */ }
-        }
-      }
+      const loaded = await hydrateTeam({
+        apiRes: teamRes,
+        fetchStatic: (url) => fetch(url, { cache: 'no-store' }),
+        readLocal: () => {
+          const raw = window.localStorage.getItem('sharks_data_cache');
+          return raw ? JSON.parse(raw) : null;
+        },
+      });
+      const team = loaded.team;
+      const teamFromStatic = loaded.usedStatic;
+      const teamFromLocal = loaded.usedLocal;
       const teamFromFallback = teamFromStatic || teamFromLocal;
 
       const swot = await readJson(swotRes);
@@ -259,20 +250,14 @@ function App() {
         }
       } catch { /* ignore health/sync check failures */ }
 
-      const teamFromServiceWorker = fromServiceWorkerCache(teamRes);
       const otherFromServiceWorker = [swotRes, lineupsRes, availRes, gamesRes, scheduleRes]
         .some(fromServiceWorkerCache);
       const contentUpdatedAt = health && Object.prototype.hasOwnProperty.call(health, 'gc_data_changed_at')
         ? health.gc_data_changed_at
         : (team?.last_updated || null);
       const freshness = assessFreshness({
-        origin: teamDataOrigin({
-          liveOk: !teamFromFallback && Boolean(teamRes?.ok && team?.roster),
-          fromServiceWorker: teamFromServiceWorker,
-          usedStatic: teamFromStatic,
-          usedLocal: teamFromLocal,
-        }),
-        serviceWorkerHit: teamFromServiceWorker || otherFromServiceWorker,
+        origin: loaded.origin,
+        serviceWorkerHit: loaded.fromServiceWorker || otherFromServiceWorker,
         preservedKeys: staleKeys,
         contentUpdatedAt,
         now: Date.now(),
@@ -647,12 +632,25 @@ function App() {
     }
   };
 
-  const showingCurrent = !data.loading && !data.freshness?.warn && staleSources.length === 0;
-  const freshnessTitle = data.loading
-    ? 'Checking whether this data is current'
-    : showingCurrent
-      ? 'Data is current'
-      : (data.freshness?.warning || (staleSources.length ? `Data is stale: ${staleSources.join(', ')}` : 'Data is not current'));
+  const status = freshnessStatus({
+    loading: data.loading,
+    freshness: data.freshness,
+    staleSources,
+    isOnline,
+  });
+  const freshnessTitle = status.title;
+  const banners = dashboardBanners({
+    error: data.error,
+    isOnline,
+    staleSources,
+    freshness: data.freshness,
+    loading: data.loading,
+  });
+  const banner = (kind) => banners.find((item) => item.kind === kind);
+  const backendOffline = banner('backend-offline');
+  const offlineBanner = banner('offline');
+  const staleBanner = banner('stale-sources');
+  const freshnessBanner = banner('freshness');
 
   const displayTeamName = (() => {
     const raw = String(data.team?.team_name || 'The Sharks').trim();
@@ -688,13 +686,13 @@ function App() {
                 })()}
               </span>
               <span
-                className={`sync-status-dot ${data.loading ? 'checking' : showingCurrent ? 'fresh' : 'stale'}`}
+                className={`sync-status-dot ${status.dot}`}
                 title={freshnessTitle}
                 role="img"
                 aria-label={freshnessTitle}
               />
-              {!isOnline && (
-                <span className="sync-stage-tag offline" style={{ background: '#711d1c' }}>OFFLINE</span>
+              {status.offlineTag && (
+                <span className="sync-stage-tag offline" style={{ background: '#711d1c' }}>{status.offlineLabel}</span>
               )}
             </div>
             <div className="mobile-header-actions">
@@ -758,18 +756,15 @@ function App() {
             </h1>
             <div className="hero-meta-row">
               <p style={{ color: 'var(--text-muted)', fontSize: '1.1rem' }}>
-                {(() => {
-                  if (data.team) {
-                    const offlineSuffix = (data.error || data.isCached) ? '  \u26a0 offline' : '';
-                    const updated = data.freshness?.label || 'Last updated unknown';
-                    return `${data.team.league} \u2022 ${updated}${offlineSuffix}`;
-                  }
-                  if (loadingTimedOut || data.error) {
-                    const ts = data.cachedAt ? formatDateTime(data.cachedAt) : 'unknown';
-                    return `Offline \u2014 last updated ${ts}`;
-                  }
-                  return 'Loading...';
-                })()}
+                {heroStatusLine({
+                  team: data.team,
+                  error: data.error,
+                  isCached: data.isCached,
+                  freshness: data.freshness,
+                  loadingTimedOut,
+                  cachedAt: data.cachedAt,
+                  formatWhen: formatDateTime,
+                })}
               </p>
               {canInstall && (
                 <button 
@@ -802,26 +797,26 @@ function App() {
           </div>
         )}
 
-        {data.error && (
-          <div className="stale-banner" style={{ borderColor: 'rgba(179,74,57,0.4)', background: 'rgba(179,74,57,0.12)' }}>
+        {backendOffline && (
+          <div className={backendOffline.className} style={{ borderColor: 'rgba(179,74,57,0.4)', background: 'rgba(179,74,57,0.12)' }}>
             <AlertTriangle size={16} style={{ color: 'var(--danger)', flexShrink: 0 }} />
-            <span style={{ color: 'var(--danger)' }}>Backend offline — live data unavailable.</span>
+            <span style={{ color: 'var(--danger)' }}>{backendOffline.text}</span>
           </div>
         )}
 
         {voiceError && <p className="voice-error">{voiceError}</p>}
 
-        {!isOnline && (
-          <div className="stale-banner offline-banner" style={{ background: 'var(--danger)', color: 'white', borderColor: 'rgba(255,255,255,0.2)' }}>
+        {offlineBanner && (
+          <div className={offlineBanner.className} style={{ background: 'var(--danger)', color: 'white', borderColor: 'rgba(255,255,255,0.2)' }}>
             <GlobeLock size={16} />
-            <span>Currently working offline. Some features like Manual Sync and Voice Update are unavailable.</span>
+            <span>{offlineBanner.text}</span>
           </div>
         )}
 
-        {staleSources.length > 0 && (
-          <div className="stale-banner">
+        {staleBanner && (
+          <div className={staleBanner.className}>
             <AlertTriangle size={16} />
-            <span>Data may be stale: {staleSources.join(', ')}</span>
+            <span>{staleBanner.text}</span>
           </div>
         )}
 
@@ -832,10 +827,10 @@ function App() {
           </div>
         )}
 
-        {!data.loading && data.freshness?.warn && (
-          <div className="stale-banner" role="status">
+        {freshnessBanner && (
+          <div className={freshnessBanner.className} role={freshnessBanner.role}>
             <AlertTriangle size={16} />
-            <span>{data.freshness.warning}</span>
+            <span>{freshnessBanner.text}</span>
           </div>
         )}
 
