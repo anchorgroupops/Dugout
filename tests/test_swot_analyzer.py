@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import tools.swot_analyzer as swot_mod
+from stats_normalizer import innings_to_float
 from tools.swot_analyzer import (
     _generate_basic_matchups,
     _innings_to_float,
@@ -70,6 +71,9 @@ class TestInningsToFloat:
     def test_two_outs(self):
         assert _innings_to_float("4.2") == pytest.approx(14 / 3)
 
+    def test_one_out(self):
+        assert _innings_to_float("4.1") == pytest.approx(13 / 3)
+
     def test_whole(self):
         assert _innings_to_float(5) == 5.0
 
@@ -79,13 +83,21 @@ class TestInningsToFloat:
     def test_empty(self):
         assert _innings_to_float("") == 0.0
 
+    def test_invalid_outs_digit_is_plain_float(self):
+        # Outs are only 0, 1, or 2. 4.9 must not become 4 innings + 9 outs (7.0).
+        assert _innings_to_float("4.9") == 4.9
+        assert _innings_to_float(4.9) == 4.9
+        assert _innings_to_float("4.5") == 4.5
+
     def test_bad_innings_fraction_returns_zero(self):
-        # "x.2" — int("x") raises → lines 102-103
         assert _innings_to_float("x.2") == 0.0
 
     def test_invalid_float_string_returns_zero(self):
-        # "notanumber" — no ".", float("notanumber") raises → lines 106-107
         assert _innings_to_float("notanumber") == 0.0
+
+    def test_matches_stats_normalizer(self):
+        for val in (None, "", "4.0", "4.1", "4.2", "4.5", "4.9", 5, 4.2, "x.2", "notanumber"):
+            assert _innings_to_float(val) == innings_to_float(val)
 
 
 class TestGetStat:
@@ -146,6 +158,12 @@ class TestComputeDerivedStats:
         d = compute_derived_stats(player)
         assert d["pitching"]["era"] == 3.00  # (3 * 7) / 7
         assert d["pitching"]["whip"] == round(8 / 7, 2)
+
+    def test_pitching_era_invalid_outs_digit_stays_plain_ip(self):
+        # 4.9 IP with 7 ER is ERA 10.00. Reading 4.9 as 7.0 IP would make ERA 7.00.
+        player = {"pitching": {"ip": "4.9", "er": 7, "bb": 0, "h": 0, "so": 0}}
+        d = compute_derived_stats(player)
+        assert d["pitching"]["era"] == 10.00
 
     def test_fielding_fpct_perfect(self):
         player = {"fielding": {"po": 5, "a": 2, "e": 0}}

@@ -162,8 +162,11 @@ class TestInningsToFloat:
         assert innings_to_float("4.2") == pytest.approx(14 / 3)
 
     def test_invalid_outs_digit_falls_to_float(self):
-        # 4.5 is invalid softball notation (outs must be 0-2). Treated as plain float.
+        # Outs must be 0-2. A larger digit is a plain float, not extra outs
+        # (4.9 as outs would be 7.0 innings).
         assert innings_to_float("4.5") == 4.5
+        assert innings_to_float("4.9") == 4.9
+        assert innings_to_float(4.9) == 4.9
 
     def test_garbage_returns_zero(self):
         assert innings_to_float("abc") == 0.0
