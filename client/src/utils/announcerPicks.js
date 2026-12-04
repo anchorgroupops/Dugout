@@ -43,6 +43,42 @@ export const introsOf = (p) => p.intros
 export const songsOf = (p) => p.songs
   || (p.walkup_song_url ? [{ id: 'legacy', url: p.walkup_song_url, start: p.intro_timestamp ?? 5 }] : []);
 
+// A downloaded YouTube walk-up is served from the gated local path. Playback
+// must ask for that file, not the watch page. Uploaded /audio/music files
+// and ordinary https links stay as they are.
+const WALKUP_ID = /^[A-Za-z0-9_-]{11}$/;
+const WALKUP_FILE = /^\/audio\/walkup\/([A-Za-z0-9_-]+)\.mp3$/;
+
+function youtubeId(raw) {
+  if (WALKUP_ID.test(raw)) return raw;
+  let url;
+  try { url = new URL(raw); } catch { return ''; }
+  const host = url.hostname.replace(/^www\./, '');
+  let id = '';
+  if (host === 'youtu.be') id = url.pathname.split('/').filter(Boolean)[0] || '';
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com' || host.endsWith('.youtube.com')) {
+    id = url.searchParams.get('v') || '';
+    if (!id) {
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'embed' || parts[0] === 'shorts') id = parts[1] || '';
+    }
+  }
+  return WALKUP_ID.test(id) ? id : '';
+}
+
+export function walkupPlaybackUrl(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (value.startsWith('/audio/music/') || value.startsWith('/audio/soundboard/') || value.startsWith('/announcer-clips/')) {
+    return value;
+  }
+  const local = value.match(WALKUP_FILE);
+  if (local) return `/audio/walkup/${local[1]}.mp3`;
+  if (value.startsWith('/audio/walkup/')) return '';
+  const id = youtubeId(value);
+  return id ? `/audio/walkup/${id}.mp3` : value;
+}
+
 export function randomOther(items, lastId, rand = Math.random) {
   const pool = items.length > 1 ? items.filter(x => x.id !== lastId) : items;
   return pool[Math.floor(rand() * pool.length)]?.id || '';

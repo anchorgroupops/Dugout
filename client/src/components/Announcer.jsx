@@ -14,7 +14,7 @@ import { ANNOUNCER_POLL_MAX_MS, ANNOUNCER_POLL_MS, attachPollLoop } from '../uti
 import {
   MAX_ITEMS, introsOf, songsOf, rollPair, pairFor, isPinned, pickMode, songTitle, songStartLabel, rowState,
   needsRender, orderBattingLineup, previewLine, describeApiError, moveItem, dropIndex, uploadProblem, UPLOAD_VOICE,
-  undoTarget, songGapLabel,
+  undoTarget, songGapLabel, walkupPlaybackUrl,
 } from '../utils/announcerPicks';
 
 // The Announcer tab, built like a sports-app game screen:
@@ -1402,7 +1402,7 @@ export default function Announcer({ lineups }) {
     if (idx >= 0 && battingOrder.length) setUpNextId(battingOrder[(idx + 1) % battingOrder.length].id);
     const req = {
       key: p.id, label: `${jersey(p)} ${fullName(p)}`, detail: describePair(pair),
-      songUrl: pair.song?.url || '', clipUrl: pair.intro?.clip_url || '', songStart: pair.song?.start ?? 0,
+      songUrl: walkupPlaybackUrl(pair.song?.url || ''), clipUrl: pair.intro?.clip_url || '', songStart: pair.song?.start ?? 0,
       songGap: clampGap(p.song_gap),
     };
     lastRequest.current = req;
@@ -1412,7 +1412,7 @@ export default function Announcer({ lineups }) {
   const hear = useCallback((key, { clipUrl = '', songUrl = '', songStart = 0, label = '' }) => {
     const s = getAudioState();
     if (s.key === key && (s.status === 'playing' || s.status === 'loading' || s.status === 'fading')) { stopAudio(); return; }
-    const req = { key, label: `Preview: ${label}`, clipUrl, songUrl, songStart };
+    const req = { key, label: `Preview: ${label}`, clipUrl, songUrl: walkupPlaybackUrl(songUrl), songStart };
     lastRequest.current = req;
     play(req);
   }, []);
