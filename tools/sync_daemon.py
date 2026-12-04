@@ -456,7 +456,7 @@ if not os.getenv("DUGOUT_WRITE_TOKEN", "").strip():
 # except the auth routes themselves, /api/health (container healthcheck,
 # opcheck, CI), machine callers that present the write/worker token or the
 # deploy bearer, and /api/deploy (its own bearer). nginx gates /data/,
-# /announcer-clips/ and /audio/music/ by asking GET /api/auth/check.
+# /announcer-clips/, /audio/music/, and /audio/walkup/ by asking GET /api/auth/check.
 APP_SESSION_COOKIE = "dugout_session"
 APP_SESSION_MAX_AGE = 180 * 24 * 60 * 60
 APP_LOGIN_FAIL_DELAY_SEC = 0.3
