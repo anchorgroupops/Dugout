@@ -10,6 +10,7 @@ import {
   preload, warm, unlock, dismissError, playEffect, preloadEffects, clampGap, DEFAULT_GAP, GAP_MIN, GAP_MAX,
 } from '../utils/audioController';
 import { apiRequest } from '../utils/apiClient';
+import { ANNOUNCER_POLL_MAX_MS, ANNOUNCER_POLL_MS, attachPollLoop } from '../utils/pollSchedule';
 import {
   MAX_ITEMS, introsOf, songsOf, rollPair, pairFor, isPinned, pickMode, songTitle, songStartLabel, rowState,
   needsRender, orderBattingLineup, previewLine, describeApiError, moveItem, dropIndex, uploadProblem, UPLOAD_VOICE,
@@ -40,7 +41,6 @@ const BIG_MOMENTS = [
 ];
 
 const PA_MAX_CHARS = 600; // matches announcer_engine.PA_MAX_CHARS
-const POLL_MS = 3000;
 
 // Every write goes through here: JSON body (the API refuses anything else,
 // including DELETE), write-token handling from apiRequest, and the server's
@@ -1237,11 +1237,25 @@ export default function Announcer({ lineups }) {
 
   // Poll for as long as anything is being made. The server turns a render
   // that stops responding into an error after 10 minutes, so this ends.
+  // 10s is the fastest a tablet asks; a hidden page drops the timer, and a
+  // failed roster fetch stretches the wait toward 30s. Coming back to the
+  // tab still refreshes once from the listener below.
   const inFlight = roster.some(p => p.status === 'rendering') || Boolean(moment) || batchBusy;
   useEffect(() => {
     if (!inFlight) return undefined;
-    const t = setInterval(() => { if (document.visibilityState !== 'hidden') fetchRoster(); }, POLL_MS);
-    return () => clearInterval(t);
+    const loop = attachPollLoop({
+      getBaseMs: () => ANNOUNCER_POLL_MS,
+      run: fetchRoster,
+      isHidden: () => document.visibilityState === 'hidden',
+      maxMs: ANNOUNCER_POLL_MAX_MS,
+      immediate: false,
+    });
+    const onVis = () => loop.reschedule();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      loop.stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [inFlight, fetchRoster]);
   useEffect(() => {
     const onVis = () => { if (document.visibilityState === 'visible') fetchRoster(); };

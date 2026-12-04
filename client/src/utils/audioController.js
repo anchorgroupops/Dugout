@@ -40,9 +40,12 @@ export const GAP_MIN = -3;
 export const GAP_MAX = 3;
 export const FADE_MS = 1500;
 const FETCH_TIMEOUT_MS = 15000;
-// Decoded audio is large (a 3-minute song is ~60 MB of float PCM), so keep
-// only a handful of buffers; the service worker caches the compressed files.
-const MAX_CACHE_SIZE = 12;
+// Decoded audio is large (a 3-minute song is ~60 MB of float PCM). A tablet
+// keeps the song and call that are playing plus the up-next pair, and decodes
+// one file at a time so two songs are not expanded together. The service
+// worker still caches the compressed files.
+export const MAX_CACHE_SIZE = 4;
+export const DECODE_CONCURRENCY = 1;
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 
 const BUFFER_CACHE = new Map();
@@ -192,9 +195,20 @@ function haltAudio() {
   }
 }
 
+async function mapLimited(items, limit, fn) {
+  const queue = [...items];
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), queue.length) }, async () => {
+    while (queue.length) {
+      const item = queue.shift();
+      await fn(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
 /** Fetch and decode the next batter's audio ahead of time. Never throws. */
 export async function preload(urls) {
-  await Promise.all((urls || []).filter(Boolean).map(url => loadBuffer(url).catch(() => null)));
+  await mapLimited((urls || []).filter(Boolean), DECODE_CONCURRENCY, url => loadBuffer(url).catch(() => null));
 }
 
 /**
@@ -367,7 +381,7 @@ export async function play({ key, label = '', detail = '', songUrl = '', clipUrl
 // of different effects can overlap; tapping one that is still playing
 // restarts it. Decoded effects live in their own small cache so they can't
 // evict the up-next batter's song and call from BUFFER_CACHE.
-const MAX_EFFECT_CACHE = 24;
+export const MAX_EFFECT_CACHE = 8;
 const EFFECT_CACHE = new Map();
 const effectSources = new Map(); // url → the source playing it
 const effectTaps = new Map();    // url → tap count, so a slow first load can't play over a later tap
@@ -393,7 +407,7 @@ async function loadEffect(url) {
 
 /** Decode soundboard effects ahead of time so the first tap is instant. Never throws. */
 export async function preloadEffects(urls) {
-  await Promise.all((urls || []).filter(Boolean).map(url => loadEffect(url).catch(() => null)));
+  await mapLimited((urls || []).filter(Boolean), DECODE_CONCURRENCY, url => loadEffect(url).catch(() => null));
 }
 
 /**

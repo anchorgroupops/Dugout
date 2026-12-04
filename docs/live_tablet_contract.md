@@ -1,6 +1,6 @@
 # Dugout tablet — data contract
 
-`GET /api/live/tablet`. Team-password session required, like every other `/api` read. The tablet polls this endpoint every 5 s while the screen is visible.
+`GET /api/live/tablet`. Team-password session required, like every other `/api` read. The fullscreen tablet polls this endpoint every 5 s while the screen is visible. On the Live tab the scoreboard is on screen too, so only the view with a game running keeps its fast poll (5 s armed, otherwise the scoreboard's 15 s) and the other waits 60 s. Both pause while the page is hidden and back off after network errors.
 
 The payload is built by `tools/live_tablet.build_tablet_payload`. A real example generated from the test fixture is in `client/src/components/live-tablet/sample_payload.json`.
 
