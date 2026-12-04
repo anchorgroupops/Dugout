@@ -26,3 +26,4 @@
 - [2026-12-04] nginx proxies /audio/walkup/*.mp3 to the API behind auth_request, same gate and private cache as music and soundboard; allow-list tests cover the path.
 - [2026-12-01] Client glob override to ^14.0.6 (resolves 14.0.7): workbox-build 7.4.1 still pins glob ^11.0.1 (11.1.0), rimraf moves 6.1.3 → 6.1.4 (glob ^14). GHSA-3g3m-2fjr-6pw4 and GHSA-qxr8-q827-836c clear; client lint, 42 node tests, and vite build green.
 - [2026-12-04] Client lockfile: cross-spawn 7.0.6 → 7.1.2 and zod 4.3.6 → 4.6.7 inside existing parent ranges (eslint, @ionic/utils-subprocess, foreground-child, eslint-plugin-react-hooks). npm audit no longer flags either; lint, 42 node tests, and vite build green.
+- [2026-12-04] SWOT innings parsing uses stats_normalizer.innings_to_float, so an outs digit above 2 (4.9) stays a plain float instead of extra outs.
