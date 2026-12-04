@@ -913,6 +913,11 @@ input[type="checkbox"]:checked::after {
   box-shadow: 0 0 6px var(--success);
 }
 
+.sync-status-dot.checking {
+  background: var(--warning);
+  box-shadow: none;
+}
+
 .sync-status-dot.stale {
   background: var(--warning);
   box-shadow: 0 0 8px var(--warning);
@@ -1073,6 +1078,20 @@ input[type="checkbox"]:checked::after {
 
 .last-updated-tag svg {
   opacity: 0.6;
+}
+
+.last-updated-tag--stale {
+  color: var(--warning);
+  background: rgba(168, 116, 33, 0.15);
+  border-color: rgba(168, 116, 33, 0.35);
+}
+
+.roster-missing-copy {
+  color: var(--text-muted);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  max-width: 36rem;
+  margin: 0;
 }
 
 /* ─── Desktop media query ─── */

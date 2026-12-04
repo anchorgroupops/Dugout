@@ -51,6 +51,12 @@ POLL_INTERVAL_PREGAME = 600      # 10 minutes
 POLL_INTERVAL_LIVE = 90          # 1.5 minutes (90 seconds)
 GAME_DURATION_HOURS = 2.5        # Assumed max length of a softball game
 PREGAME_WINDOW_HOURS = 1.0       # Time before game to enter PREGAME state
+# Ops checks (stale_sources, anything already keyed off /api/health) stay at
+# 48h. The tablet uses a tighter window: a missed nightly pull should not
+# look current on game day, while a pull that landed overnight still does.
+OPS_STALE_HOURS = 48
+GAME_DAY_STALE_HOURS = 24
+RUN_STATUS_NAME = "run_status.json"
 POST_GAME_DEDUP_MINUTES = 30     # Idempotency guard for post-game trigger
 # Kill switch for every authenticated live-page GC scraper in this daemon.
 # Default OFF: the Constitution (gemini.md) makes the CSV export the sole data
@@ -1516,13 +1522,17 @@ def run_sync_cycle():
             logging.warning(f"team_enriched.json write skipped: {e}")
 
         _set_sync_stage("analyzing")
-        # Re-run SWOT and lineup optimizer with enriched data
+        # Re-run SWOT and lineup optimizer with enriched data.
+        # A SWOT failure does not fail the cycle, so record it on its own.
+        swot_ok = False
         try:
             from swot_analyzer import run_sharks_analysis
             run_sharks_analysis()
+            swot_ok = True
             logging.info("[Sync] SWOT analysis refreshed.")
         except Exception as e:
             logging.warning(f"SWOT re-run skipped: {e}")
+        _record_run_result("swot", swot_ok)
         try:
             from lineup_optimizer import run as run_lineup
             run_lineup()
@@ -1619,12 +1629,14 @@ def run_sync_cycle():
 
         _set_sync_stage("idle")
         _SYNC_STATUS["last_completed"] = datetime.now(ET).isoformat()
+        _record_run_result("sync", True)
         logging.info("--- Sync Cycle Complete ---")
         return True
     except Exception as e:
         msg = f"Fatal Error in sync cycle: {e}\n{traceback.format_exc()}"
         logging.error(msg)
         send_alert(f"Sync Daemon encountered a critical crash: {str(e)}")
+        _record_run_result("sync", False)
         return False
 
 # ---------------------------------------------------------
@@ -3575,7 +3587,6 @@ def handle_health():
     per-source detail so operators can inspect them, but missing/stale
     optional files no longer trigger a user-facing warning.
     """
-    STALE_THRESHOLD_HOURS = 48
     now = datetime.now(ET)
     # The team snapshot lives under one of three names depending on how far the
     # pipeline got; resolve the same priority chain swot_analyzer.py uses so a
@@ -3625,7 +3636,7 @@ def handle_health():
             continue
         mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=ET)
         age_hours = (now - mtime).total_seconds() / 3600
-        stale = age_hours > STALE_THRESHOLD_HOURS
+        stale = age_hours > OPS_STALE_HOURS
         result["sources"][name] = {
             "exists": True,
             "last_updated": mtime.isoformat(),
@@ -3642,11 +3653,111 @@ def handle_health():
     # runs, report its last *successful* pull and its last outcome.
     autopull_db = SHARKS_DIR.parent / "autopull" / "autopull_state.db"
     if autopull_db.exists():
-        entry = _autopull_health(autopull_db, now, STALE_THRESHOLD_HOURS)
+        entry = _autopull_health(autopull_db, now, OPS_STALE_HOURS)
         result["sources"]["gc_autopull"] = entry
         if entry["stale"]:
             result["stale_sources"].append("gc_autopull")
+
+    # File mtimes above move whenever a cycle rewrites team_enriched.json,
+    # even when GameChanger itself did not. The ingest stamp inside team.json
+    # is the last time that file was actually written from a GC export.
+    changed_at = _gc_content_changed_at()
+    age = _hours_since(changed_at, now)
+    result["gc_data_changed_at"] = changed_at
+    result["gc_data_age_hours"] = None if age is None else round(age, 1)
+    result["game_day_stale_hours"] = GAME_DAY_STALE_HOURS
+    result["game_day_stale"] = age is None or age > GAME_DAY_STALE_HOURS
+    runs = _read_run_status()
+    result["sync"] = runs["sync"]
+    result["swot"] = runs["swot"]
+    if "team" in result["sources"]:
+        result["sources"]["team"]["content_updated"] = changed_at
     return jsonify(result)
+
+
+def _parse_et(stamp: str) -> datetime | None:
+    try:
+        ts = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=ET)
+    return ts
+
+
+def _hours_since(stamp: str | None, now: datetime) -> float | None:
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    ts = _parse_et(stamp)
+    if ts is None:
+        return None
+    return (now - ts).total_seconds() / 3600
+
+
+def _gc_content_changed_at() -> str | None:
+    """Ingest stamp from team.json, not the mtime of a derived file."""
+    path = SHARKS_DIR / "team.json"
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    stamp = payload.get("last_updated")
+    return stamp if isinstance(stamp, str) and stamp else None
+
+
+def _blank_run_status() -> dict:
+    return {
+        "sync": {"ok": None, "at": None},
+        "swot": {"ok": None, "at": None},
+    }
+
+
+def _coerce_run_entry(raw) -> dict:
+    if not isinstance(raw, dict):
+        return {"ok": None, "at": None}
+    ok = raw.get("ok")
+    at = raw.get("at")
+    return {
+        "ok": ok if isinstance(ok, bool) else None,
+        "at": at if isinstance(at, str) and at else None,
+    }
+
+
+def _read_run_status() -> dict:
+    path = SHARKS_DIR / RUN_STATUS_NAME
+    blank = _blank_run_status()
+    if not path.exists():
+        return blank
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return blank
+    if not isinstance(raw, dict):
+        return blank
+    return {
+        "sync": _coerce_run_entry(raw.get("sync")),
+        "swot": _coerce_run_entry(raw.get("swot")),
+    }
+
+
+def _record_run_result(kind: str, ok: bool) -> None:
+    """Persist the last sync or SWOT outcome where the API container can read it.
+
+    The sync worker and the gunicorn API are different processes. They share
+    the data directory, so a small JSON file is the status, not process memory.
+    """
+    if kind not in ("sync", "swot"):
+        return
+    status = _read_run_status()
+    status[kind] = {"ok": bool(ok), "at": datetime.now(ET).isoformat()}
+    try:
+        _write_json_file(SHARKS_DIR / RUN_STATUS_NAME, status)
+    except Exception as exc:
+        logging.warning("[Health] could not record %s result: %s", kind, exc)
 
 
 def _autopull_health(db_path: Path, now: datetime, threshold_hours: float) -> dict:
@@ -7122,11 +7233,14 @@ def _bootstrap_static_fallbacks():
             logging.info(
                 "[Bootstrap-static] SWOT stale (app_stats mtime > swot mtime) — regenerating"
             )
+            swot_ok = False
             try:
                 from swot_analyzer import run_sharks_analysis
                 run_sharks_analysis()
+                swot_ok = True
             except Exception as _se:
                 logging.warning("[Bootstrap-static] SWOT regen failed: %s", _se)
+            _record_run_result("swot", swot_ok)
     except Exception as e:
         logging.warning("[Bootstrap-static] SWOT staleness check failed: %s", e)
 

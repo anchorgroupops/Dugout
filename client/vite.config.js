@@ -2,6 +2,26 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// The header string is inlined on purpose: Workbox copies this function into
+// the service worker, and a closed-over const would be undefined there.
+// Keep it identical to CACHE_HEADER in src/utils/dataFreshness.js.
+const markServiceWorkerCache = {
+  cachedResponseWillBeUsed: async ({ cachedResponse }) => {
+    if (!cachedResponse) return cachedResponse;
+    try {
+      const headers = new Headers(cachedResponse.headers);
+      headers.set('X-Dugout-From-Cache', '1');
+      return new Response(cachedResponse.body, {
+        status: cachedResponse.status,
+        statusText: cachedResponse.statusText,
+        headers,
+      });
+    } catch {
+      return cachedResponse;
+    }
+  },
+};
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
   server: {
@@ -103,8 +123,13 @@ export default defineConfig(({ mode }) => ({
             },
           },
           {
-            // Cache API data (GameChanger stats, SWOT, lineups) with NetworkFirst strategy
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/') || url.pathname.endsWith('.json'),
+            // Cache API data (GameChanger stats, SWOT, lineups) with NetworkFirst strategy.
+            // /api/health and /api/sync/status stay uncached so a saved copy
+            // cannot report the pipeline as current.
+            urlPattern: ({ url }) =>
+              url.pathname !== '/api/health' &&
+              url.pathname !== '/api/sync/status' &&
+              (url.pathname.startsWith('/api/') || url.pathname.endsWith('.json')),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-data',
@@ -116,6 +141,7 @@ export default defineConfig(({ mode }) => ({
               cacheableResponse: {
                 statuses: [0, 200],
               },
+              plugins: [markServiceWorkerCache],
             },
           },
         ],

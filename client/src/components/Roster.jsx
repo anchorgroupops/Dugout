@@ -415,7 +415,16 @@ const ExpandedStats = ({ player }) => {
 const Roster = ({ team, availability, isMobile = false, isLandscape = false }) => {
   const [expandedPlayer, setExpandedPlayer] = useState(null);
 
-  if (!team || !team.roster) return <div className="loader"></div>;
+  if (!team || !team.roster) {
+    return (
+      <div>
+        <h2 className="view-title">Active Roster</h2>
+        <p className="roster-missing-copy" role="status">
+          No roster is saved on this tablet. Refresh once you have a signal, or wait for the next GameChanger sync.
+        </p>
+      </div>
+    );
+  }
 
   const filteredRoster = team.roster;
   const sortedRoster = [...filteredRoster].sort((a, b) => {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Users, Activity, RefreshCw, ListOrdered, Calendar, Trophy, Dumbbell, Volume2, Target, AlertTriangle, MoreHorizontal, Download, Globe, GlobeLock, Clock, Radio, Mic, ClipboardList, Lock } from 'lucide-react';
-import { formatDateTime, formatRelative } from './utils/formatDate';
+import { formatDateTime } from './utils/formatDate';
+import { assessFreshness, fromServiceWorkerCache, teamDataOrigin } from './utils/dataFreshness';
 import { usePWAInstall } from './utils/usePWAInstall';
 import { useOnlineStatus } from './utils/useOnlineStatus';
 import Roster from './components/Roster';
@@ -88,6 +89,7 @@ function App() {
     isCached: Boolean(cachedFromLocal?.team),
     cachedAt: cachedFromLocal?.cachedAt || null,
     staleKeys: [],
+    freshness: null,
   });
   const audioRef = useRef(null);
   const audioUrlRef = useRef('');
@@ -138,13 +140,14 @@ function App() {
       // nothing, pass `team: null` through and let downstream tabs
       // show their own empty states.
       let team = await readJson(teamRes);
-      let teamFromFallback = false;
+      let teamFromStatic = false;
+      let teamFromLocal = false;
       if (!team || (typeof team === 'object' && !team.roster)) {
         try {
           const staticRes = await fetch('/data/sharks/team.json', { cache: 'no-store' });
           if (staticRes.ok) {
             team = await staticRes.json();
-            teamFromFallback = true;
+            teamFromStatic = true;
           }
         } catch { /* fall through to localStorage */ }
         if (!team) {
@@ -153,11 +156,12 @@ function App() {
             const parsed = raw ? JSON.parse(raw) : null;
             if (parsed?.team) {
               team = parsed.team;
-              teamFromFallback = true;
+              teamFromLocal = true;
             }
           } catch { /* nothing — render empty */ }
         }
       }
+      const teamFromFallback = teamFromStatic || teamFromLocal;
 
       const swot = await readJson(swotRes);
       const lineups = await readJson(lineupsRes);
@@ -216,16 +220,6 @@ function App() {
       if (!isUseful(schedule) && isUseful(priorCache?.schedule)) staleKeys.push('schedule');
 
       const cachedAt = new Date().toISOString();
-      setData({
-        ...merged,
-        loading: false,
-        error: null,
-        isCached: teamFromFallback,
-        isOffline: teamFromFallback,
-        cachedAt,
-        staleKeys,
-      });
-      setLoadingTimedOut(false);
       try {
         // Never persist a non-useful schedule/games payload — that's how
         // localStorage.schedule ended up frozen at {upcoming:[], past:[]}.
@@ -238,17 +232,19 @@ function App() {
         console.warn('[Cache] preserving prior values for empty/null fetch result:', staleKeys);
       }
 
-      // Check pipeline health and sync status (non-blocking). The health
-      // result doubles as the poll loop's success signal.
+      // Health is the poll loop's success signal and the only clock that
+      // knows when GameChanger data actually changed. It is not cached by
+      // the service worker.
       let healthy = false;
+      let health = null;
       try {
         const [healthRes, syncRes] = await Promise.all([
           fetch('/api/health', { cache: 'no-store' }).catch(() => null),
-          fetch('/api/sync/status').catch(() => null),
+          fetch('/api/sync/status', { cache: 'no-store' }).catch(() => null),
         ]);
         healthy = Boolean(healthRes?.ok);
         if (healthRes?.ok) {
-          const health = await healthRes.json();
+          health = await healthRes.json();
           setStaleSources(health.stale_sources || []);
         }
         if (syncRes?.ok) {
@@ -262,10 +258,55 @@ function App() {
           if (!syncPollRef.current) setSyncLoading(Boolean(sync.stage && sync.stage !== 'idle'));
         }
       } catch { /* ignore health/sync check failures */ }
+
+      const teamFromServiceWorker = fromServiceWorkerCache(teamRes);
+      const otherFromServiceWorker = [swotRes, lineupsRes, availRes, gamesRes, scheduleRes]
+        .some(fromServiceWorkerCache);
+      const contentUpdatedAt = health && Object.prototype.hasOwnProperty.call(health, 'gc_data_changed_at')
+        ? health.gc_data_changed_at
+        : (team?.last_updated || null);
+      const freshness = assessFreshness({
+        origin: teamDataOrigin({
+          liveOk: !teamFromFallback && Boolean(teamRes?.ok && team?.roster),
+          fromServiceWorker: teamFromServiceWorker,
+          usedStatic: teamFromStatic,
+          usedLocal: teamFromLocal,
+        }),
+        serviceWorkerHit: teamFromServiceWorker || otherFromServiceWorker,
+        preservedKeys: staleKeys,
+        contentUpdatedAt,
+        now: Date.now(),
+        thresholdHours: health?.game_day_stale_hours,
+        syncOk: health?.sync?.ok ?? null,
+        swotOk: health?.swot?.ok ?? null,
+        gameDayStale: typeof health?.game_day_stale === 'boolean' ? health.game_day_stale : null,
+      });
+      setData({
+        ...merged,
+        loading: false,
+        error: null,
+        isCached: teamFromFallback,
+        isOffline: teamFromFallback,
+        cachedAt,
+        staleKeys,
+        freshness,
+      });
+      setLoadingTimedOut(false);
       return healthy;
     } catch (err) {
       console.error("Data fetch error", err);
-      setData(prev => ({ ...prev, loading: false, error: err.message, isCached: Boolean(prev.team) }));
+      setData(prev => ({
+        ...prev,
+        loading: false,
+        error: err.message,
+        isCached: Boolean(prev.team),
+        freshness: assessFreshness({
+          origin: prev.team ? 'local' : 'missing',
+          contentUpdatedAt: prev.team?.last_updated || null,
+          preservedKeys: prev.staleKeys || [],
+          now: Date.now(),
+        }),
+      }));
       return false;
     }
   }, [fetchWithRetry]);
@@ -606,6 +647,13 @@ function App() {
     }
   };
 
+  const showingCurrent = !data.loading && !data.freshness?.warn && staleSources.length === 0;
+  const freshnessTitle = data.loading
+    ? 'Checking whether this data is current'
+    : showingCurrent
+      ? 'Data is current'
+      : (data.freshness?.warning || (staleSources.length ? `Data is stale: ${staleSources.join(', ')}` : 'Data is not current'));
+
   const displayTeamName = (() => {
     const raw = String(data.team?.team_name || 'The Sharks').trim();
     if (raw.toLowerCase() === 'sharks' || raw.toLowerCase() === 'the sharks') return 'The Sharks';
@@ -640,10 +688,10 @@ function App() {
                 })()}
               </span>
               <span
-                className={`sync-status-dot ${staleSources.length > 0 ? 'stale' : 'fresh'}`}
-                title={staleSources.length > 0 ? `Stale: ${staleSources.join(', ')}` : 'Data is fresh'}
+                className={`sync-status-dot ${data.loading ? 'checking' : showingCurrent ? 'fresh' : 'stale'}`}
+                title={freshnessTitle}
                 role="img"
-                aria-label={staleSources.length > 0 ? `Data is stale: ${staleSources.join(', ')}` : 'Data is fresh'}
+                aria-label={freshnessTitle}
               />
               {!isOnline && (
                 <span className="sync-stage-tag offline" style={{ background: '#711d1c' }}>OFFLINE</span>
@@ -713,7 +761,8 @@ function App() {
                 {(() => {
                   if (data.team) {
                     const offlineSuffix = (data.error || data.isCached) ? '  \u26a0 offline' : '';
-                    return `${data.team.league} \u2022 Last Updated: ${formatDateTime(data.team.last_updated)}${offlineSuffix}`;
+                    const updated = data.freshness?.label || 'Last updated unknown';
+                    return `${data.team.league} \u2022 ${updated}${offlineSuffix}`;
                   }
                   if (loadingTimedOut || data.error) {
                     const ts = data.cachedAt ? formatDateTime(data.cachedAt) : 'unknown';
@@ -776,10 +825,17 @@ function App() {
           </div>
         )}
 
-        {data.team?.last_updated && (
-          <div className="last-updated-tag">
+        {!data.loading && (
+          <div className={`last-updated-tag${data.freshness?.warn ? ' last-updated-tag--stale' : ''}`}>
             <Clock size={12} />
-            <span>Updated {formatRelative(data.team.last_updated)}</span>
+            <span>{data.freshness?.label || 'Last updated unknown'}</span>
+          </div>
+        )}
+
+        {!data.loading && data.freshness?.warn && (
+          <div className="stale-banner" role="status">
+            <AlertTriangle size={16} />
+            <span>{data.freshness.warning}</span>
           </div>
         )}
 
