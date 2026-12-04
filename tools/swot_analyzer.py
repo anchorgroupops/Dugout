@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from logger import log_decision
-from stats_normalizer import normalize_batting_advanced_row, normalize_batting_row
+from stats_normalizer import (
+    innings_to_float as _innings_to_float,
+    normalize_batting_advanced_row,
+    normalize_batting_row,
+)
 
 DATA_DIR = Path(__file__).parent.parent / "data"
 SHARKS_DIR = DATA_DIR / "sharks"
@@ -93,27 +97,6 @@ def _parse_number(val: Any, default: float = 0.0) -> float:
         except ValueError:
             return default
     return default
-
-def _innings_to_float(val: Any) -> float:
-    if val is None:
-        return 0.0
-    if isinstance(val, (int, float)):
-        s = str(val)
-    else:
-        s = str(val).strip()
-    if not s:
-        return 0.0
-    if "." in s:
-        try:
-            whole, frac = s.split(".", 1)
-            outs = int(whole) * 3 + int(frac)
-            return outs / 3.0
-        except Exception:
-            return 0.0
-    try:
-        return float(s)
-    except Exception:
-        return 0.0
 
 def _get_stat(player: dict, category: dict, key: str, fallback: str | None = None) -> float:
     if key in category:
