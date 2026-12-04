@@ -141,6 +141,7 @@ _GATED_LOCATIONS = {
     "announcer clips": r"/announcer-clips/",
     "walk-up music": r"~\s+\^/audio/music/\S+",
     "soundboard": r"~\s+\^/audio/soundboard/\S+",
+    "walk-up download": r"~\s+\^/audio/walkup/\S+",
 }
 
 
@@ -229,3 +230,21 @@ def test_upload_paths_accept_25_mb(path):
 def test_order_and_soundboard_paths_reach_flask(path, method):
     pat, allowed = _match(path)
     assert pat is not None and (allowed is None or method in allowed), (path, pat, allowed)
+
+
+def test_walkup_mp3_is_proxied_to_the_api():
+    # YouTube downloads are /audio/walkup/<11-char id>.mp3. That must hit the
+    # walk-up location (proxied, GET-only), not the SPA's `location /`.
+    pat, allowed = _match("/audio/walkup/dQw4w9WgXcQ.mp3")
+    assert pat is not None and pat.startswith("^/audio/walkup/"), pat
+    assert allowed == {"GET", "HEAD", "OPTIONS"}
+    body = _own_directives(_location_body(r"~\s+\^/audio/walkup/\S+"))
+    assert re.search(r"^\s*proxy_pass\s+\$api_upstream\$request_uri;", body, re.M)
+    assert re.search(r'Cache-Control\s+"private,', body)
+
+
+def test_walkup_non_mp3_stays_on_the_spa_fallback():
+    # Flask only serves .mp3 from this path. Other extensions must not be
+    # pulled into the audio proxy.
+    pat, _allowed = _match("/audio/walkup/not-a-song.txt")
+    assert pat == "/"
