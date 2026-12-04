@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, apiRequest } from '../../utils/apiClient';
+import { attachPollLoop, currentLivePollBases, registerLivePoller, setLivePollFlags, subscribeLivePoll } from '../../utils/pollSchedule';
 import SprayField from './SprayField.jsx';
 import { bannerFor, countDots, historyLine, isFinalView } from './tabletHelpers.js';
 import './dugoutTablet.css';
-
-const POLL_MS = 5000;
 
 function Dots({ count, max, cls, label }) {
   return (
@@ -67,34 +66,41 @@ export default function DugoutTablet({ fullscreen = false }) {
       const res = await apiFetch('/api/live/tablet', { cache: 'no-store' });
       if (!res.ok) throw new Error(`http_${res.status}`);
       const json = await res.json();
-      if (!mounted.current) return;
+      if (!mounted.current) return true;
       setPayload(json);
       setNetFail(false);
       setLastOk(Date.now());
+      setLivePollFlags({ tabletArmed: !!json?.armed });
+      return true;
     } catch {
       if (mounted.current) setNetFail(true);
+      return false;
     }
   }, []);
 
-  // Poll every 5 s while visible; pause while hidden; refresh on return.
+  // One fetch when the view opens, then a timeout chain. On the Live tab the
+  // scoreboard is mounted too, so this slows to the idle cadence until a game
+  // is armed. Hidden pages and repeated failures wait longer.
   useEffect(() => {
     mounted.current = true;
-    let timer = null;
-    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
-    const start = () => {
-      stop();
-      load();
-      timer = setInterval(load, POLL_MS);
-    };
-    const onVis = () => (document.visibilityState === 'visible' ? start() : stop());
-    if (document.visibilityState === 'visible') start();
+    const unregister = registerLivePoller('tablet');
+    const loop = attachPollLoop({
+      getBaseMs: () => currentLivePollBases().tabletMs,
+      run: load,
+      isHidden: () => document.visibilityState === 'hidden',
+    });
+    const onVis = () => loop.onVisibility();
+    const onPlan = () => loop.reschedule();
     document.addEventListener('visibilitychange', onVis);
+    const unsubscribe = subscribeLivePoll(onPlan);
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => {
       mounted.current = false;
-      stop();
+      loop.stop();
       clearInterval(tick);
       document.removeEventListener('visibilitychange', onVis);
+      unsubscribe();
+      unregister();
     };
   }, [load]);
 

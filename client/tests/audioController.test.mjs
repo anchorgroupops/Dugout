@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planWalkup, clampGap, mainAction, DEFAULT_GAP, GAP_MIN, GAP_MAX } from '../src/utils/audioController.js';
+import { planWalkup, clampGap, mainAction, DEFAULT_GAP, GAP_MIN, GAP_MAX, MAX_CACHE_SIZE, MAX_EFFECT_CACHE, DECODE_CONCURRENCY } from '../src/utils/audioController.js';
 
 // The engine's pure parts: the timeline plan and the one-button state
 // machine. Nothing here touches an AudioContext.
@@ -39,6 +39,12 @@ test('gap is clamped to the engine range and falls back to the default', () => {
   assert.equal(clampGap(null), DEFAULT_GAP);
   assert.equal(clampGap(''), DEFAULT_GAP);
   assert.equal(clampGap(0), 0);
+});
+
+test('decoded audio stays within a tablet budget', () => {
+  assert.equal(MAX_CACHE_SIZE, 4);
+  assert.equal(MAX_EFFECT_CACHE, 8);
+  assert.equal(DECODE_CONCURRENCY, 1);
 });
 
 test('the big button: play when idle, fade while playing, stop dead during a fade, retry on error', () => {

@@ -2,10 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Radio, Home, Plane, Clock, Trophy, RefreshCw, ExternalLink, Shield, AlertTriangle, ChevronDown, ChevronUp, Sun, Eye } from 'lucide-react';
 import { formatDateMMDDYYYY } from '../utils/formatDate';
 import { fetchWithBackoff } from '../utils/apiClient';
+import { attachPollLoop, currentLivePollBases, registerLivePoller, setLivePollFlags, subscribeLivePoll } from '../utils/pollSchedule';
 import { PlayerName } from './StatTooltip';
-
-const POLL_INTERVAL_LIVE = 15000;
-const POLL_INTERVAL_IDLE = 60000;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -1000,7 +998,6 @@ const Scoreboard = ({ isMobile = false, isLandscape = false, team, schedule }) =
       return next;
     });
   }, []);
-  const timerRef = useRef(null);
   const mountedRef = useRef(true);
 
   const fetchScoreboard = useCallback(async () => {
@@ -1008,9 +1005,16 @@ const Scoreboard = ({ isMobile = false, isLandscape = false, team, schedule }) =
       const res = await fetchWithBackoff('/api/scoreboard');
       if (!res.ok) throw new Error('Scoreboard unavailable');
       const json = await res.json();
-      if (mountedRef.current) { setData(json); setError(''); setLastUpdated(new Date()); }
+      if (mountedRef.current) {
+        setData(json);
+        setError('');
+        setLastUpdated(new Date());
+        setLivePollFlags({ scoreboardLive: json?.status === 'live' });
+      }
+      return true;
     } catch (e) {
       if (mountedRef.current) setError(e.message || 'Failed to load scoreboard');
+      return false;
     } finally {
       if (mountedRef.current) setLoading(false);
     }
@@ -1018,42 +1022,26 @@ const Scoreboard = ({ isMobile = false, isLandscape = false, team, schedule }) =
 
   useEffect(() => {
     mountedRef.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchScoreboard();
-    return () => { mountedRef.current = false; };
-  }, [fetchScoreboard]);
-
-  useEffect(() => {
-    const interval = data?.status === 'live' ? POLL_INTERVAL_LIVE : POLL_INTERVAL_IDLE;
-
-    // Pause polling whenever the page is hidden. On a phone at the field this
-    // loop was refetching every 15s forever — through screen-lock, through
-    // tab-switches — burning battery and cellular data for a screen nobody is
-    // looking at. Resume immediately on return so the coach sees fresh state
-    // the moment the phone comes back out of a pocket.
-    const start = () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = setInterval(fetchScoreboard, interval);
-    };
-    const stop = () => {
-      if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        fetchScoreboard();
-        start();
-      }
-    };
-
-    if (!document.hidden) start();
+    const unregister = registerLivePoller('scoreboard');
+    // One fetch on open, then a timeout chain. While the tablet is armed on
+    // the same Live tab this drops to the idle cadence so the two views do
+    // not both poll fast. Hidden pages pause; failures stretch the wait.
+    const loop = attachPollLoop({
+      getBaseMs: () => currentLivePollBases().scoreboardMs,
+      run: fetchScoreboard,
+      isHidden: () => document.visibilityState === 'hidden',
+    });
+    const onVisibility = () => loop.onVisibility();
     document.addEventListener('visibilitychange', onVisibility);
+    const unsubscribe = subscribeLivePoll(() => loop.reschedule());
     return () => {
-      stop();
+      mountedRef.current = false;
+      loop.stop();
       document.removeEventListener('visibilitychange', onVisibility);
+      unsubscribe();
+      unregister();
     };
-  }, [data?.status, fetchScoreboard]);
+  }, [fetchScoreboard]);
 
   if (loading) return <div className="loader"></div>;
 
