@@ -15,9 +15,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@capacitor/cli": "^8.6.3",
+    "@capacitor/cli": "^9.0.0",
     "@capacitor/core": "^9.0.0",
-    "@capacitor/ios": "^8.6.3",
+    "@capacitor/ios": "^9.0.0",
     "@fontsource/inter": "^5.3.0",
     "@fontsource/outfit": "^5.3.0",
     "lucide-react": "^1.82.0",

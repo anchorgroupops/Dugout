@@ -19,7 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
-      # Node 22 LTS: @capacitor/cli@8 requires >=22, and the tar 8 override does too.
+      # Node 22 satisfies Vite 8 (>=22.12) and the tar 8 override (>=22).
+      # @capacitor/cli@9 engines ask for Node >=24; npm ci warns and still installs.
+      # These jobs do not invoke the Capacitor CLI. The image build uses Node 26.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
