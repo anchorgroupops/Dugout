@@ -19,7 +19,7 @@ pinecone>=10.3.0,<11
 
 # FastAPI (used by modal_app.py)
 fastapi[standard]>=0.165.0,<1
-uvicorn>=0.55.0,<1
+uvicorn>=0.56.0,<1
 
 # Utilities
 python-dotenv>=1.2.4,<2
