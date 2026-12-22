@@ -15,7 +15,7 @@ Pillow>=13.0.0,<14
 
 # AI / vector APIs
 google-generativeai>=0.8.6,<1
-pinecone>=10.3.0,<11
+pinecone>=11.0.0,<12
 
 # FastAPI (used by modal_app.py)
 fastapi[standard]>=0.165.0,<1
